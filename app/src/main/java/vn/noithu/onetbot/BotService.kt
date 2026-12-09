@@ -116,7 +116,7 @@ class BotService : AccessibilityService() {
     }
 
     @SuppressLint("ClickableViewAccessibility", "SetTextI18n")
-    private fun showPanel() {
+    fun showPanel() {
         if (panel != null) return
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -131,7 +131,7 @@ class BotService : AccessibilityService() {
         }
         playBtn = smallButton("▶") { if (running.get()) stopBot("Đã dừng") else startBot() }
         val gridBtn = smallButton("▦") { openEditor() }
-        val hideBtn = smallButton("✕") { stopBot("Đã dừng"); collapse() }
+        val hideBtn = smallButton("✕") { stopBot("Đã dừng"); hidePanel() }
         row.addView(handle); row.addView(playBtn); row.addView(gridBtn); row.addView(hideBtn)
         status = TextView(this).apply {
             textSize = 11f; setTextColor(Color.WHITE)
@@ -160,16 +160,12 @@ class BotService : AccessibilityService() {
         panel = root; panelParams = lp
     }
 
-    private var collapsed = false
-    private fun collapse() {
-        val p = panel ?: return
-        collapsed = !collapsed
-        for (i in 0 until p.childCount) {
-            val c = p.getChildAt(i)
-            if (c is LinearLayout) {
-                for (k in 0 until c.childCount) if (k in 1..2) c.getChildAt(k).visibility = if (collapsed) View.GONE else View.VISIBLE
-            } else c.visibility = if (collapsed) View.GONE else View.VISIBLE
-        }
+    /** Tắt hẳn nút nổi. Mở lại app Onet Bot để hiện lại. */
+    fun hidePanel() {
+        removeEditor()
+        panel?.let { runCatching { wm.removeView(it) } }
+        panel = null; panelParams = null; status = null; playBtn = null
+        Logger.i("Đã tắt nút nổi")
     }
 
     fun setStatus(s: String) {
@@ -208,18 +204,31 @@ class BotService : AccessibilityService() {
 
     private fun openEditor() {
         if (editor != null) return
-        stopBot("Chỉnh lưới")
+        stopBot("Đang chụp màn hình để chỉnh lưới…")
         Thread {
-            val f = capture()
-            main.post {
-                if (f == null) { setStatus("Không chụp được màn hình – xem log.txt"); return@post }
+            try {
+                // ẩn bảng điều khiển để không lọt vào ảnh
+                main.post { panel?.alpha = 0f }
+                Thread.sleep(150)
+                val f = capture()
+                main.post { panel?.alpha = 1f }
+                if (f == null) { setStatus("Không chụp được màn hình – xem log.txt"); return@Thread }
                 val saved = prefs.grid(f.w, f.h)
                 val auto = Vision.detectGrid(f.px, f.w, f.h)
                 Logger.i("Chỉnh lưới: ảnh ${f.w}x${f.h}, lưới đã lưu=$saved, tự dò=$auto")
                 val g = saved ?: auto ?: Grid(f.w * 0.1f, f.h * 0.1f, f.w * 0.9f, f.h * 0.9f, 8, 14)
-                val rd = runCatching { Vision.readBoard(f.px, f.w, f.h, g, prefs.matchThreshold, prefs.maxGroup) }.getOrNull()
-                Logger.saveFrame("chinh_luoi", f.px, f.w, f.h, g, rd?.cells)
-                showEditor(f, g)
+                val rd = Vision.readBoard(f.px, f.w, f.h, g, prefs.matchThreshold, prefs.maxGroup)
+                Logger.saveFrame("chinh_luoi", f.px, f.w, f.h, g, rd.cells)
+                if (auto == null && saved == null) setStatus("Không tự dò được bàn cờ – hãy kéo khung xanh trùng bàn cờ")
+                main.post {
+                    try { showEditor(f, g) } catch (t: Throwable) {
+                        Logger.e("Mở màn chỉnh lưới lỗi", t); setStatus("Lỗi mở chỉnh lưới: ${t.message}")
+                    }
+                }
+            } catch (t: Throwable) {
+                main.post { panel?.alpha = 1f }
+                Logger.e("Chỉnh lưới lỗi", t)
+                setStatus("Lỗi chỉnh lưới: ${t.message}")
             }
         }.start()
     }
@@ -229,7 +238,7 @@ class BotService : AccessibilityService() {
             onSave = { ng -> prefs.saveGrid(f.w, f.h, ng); Logger.i("Lưu lưới $ng cho ${f.w}x${f.h}"); removeEditor(); setStatus("Đã lưu lưới ${ng.rows}×${ng.cols}") },
             onCancel = { removeEditor() },
             onAuto = { view ->
-                val d = Vision.detectGrid(f.px, f.w, f.h)
+                val d = runCatching { Vision.detectGrid(f.px, f.w, f.h) }.getOrNull()
                 if (d != null) view.grid = d else setStatus("Tự dò thất bại – kéo khung bằng tay")
             },
         )

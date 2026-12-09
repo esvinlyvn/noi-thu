@@ -91,6 +91,8 @@ object Vision {
         }
         val cols = max(2, (bw / pitchX).roundToInt())
         val rows = max(2, (bh / pitchY).roundToInt())
+        // chặn kết quả vô lý (đang ở màn hình khác không phải bàn cờ)
+        if (rows > MAX_DIM || cols > MAX_DIM || bw / cols < 16 || bh / rows < 16) return null
         return Grid(l.toFloat(), t.toFloat(), (rgt + 1).toFloat(), (btm + 1).toFloat(), rows, cols)
     }
 
@@ -145,12 +147,15 @@ object Vision {
     // ------------------------------------------------------------ đọc bàn cờ
 
     private const val FEAT = 8
+    const val MAX_DIM = 30
 
     /**
      * Đọc từng ô. [matchThreshold]: sai khác trung bình (0..255) tối đa để coi 2 ô cùng hình.
      */
     fun readBoard(px: IntArray, w: Int, h: Int, grid: Grid, matchThreshold: Float = 15f, maxGroup: Int = 4): BoardRead {
         val n = grid.rows * grid.cols
+        if (grid.rows < 1 || grid.cols < 1 || n > MAX_DIM * MAX_DIM || grid.cellW < 4f || grid.cellH < 4f)
+            return BoardRead(IntArray(maxOf(0, n).coerceAtMost(MAX_DIM * MAX_DIM)), 0, 0, 0)
         val occupied = BooleanArray(n)
         val feats = arrayOfNulls<FloatArray>(n)
         var bright = 0

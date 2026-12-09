@@ -60,9 +60,9 @@ class GridEditView(
         label.setTextColor(Color.WHITE); label.textSize = 13f
         label.setPadding((6 * density).toInt(), 0, (6 * density).toInt(), 0)
         bar.addView(b("Hàng−") { grid = grid.copy(rows = max(2, grid.rows - 1)) })
-        bar.addView(b("Hàng+") { grid = grid.copy(rows = grid.rows + 1) })
+        bar.addView(b("Hàng+") { grid = grid.copy(rows = minOf(vn.noithu.onetbot.core.Vision.MAX_DIM, grid.rows + 1)) })
         bar.addView(b("Cột−") { grid = grid.copy(cols = max(2, grid.cols - 1)) })
-        bar.addView(b("Cột+") { grid = grid.copy(cols = grid.cols + 1) })
+        bar.addView(b("Cột+") { grid = grid.copy(cols = minOf(vn.noithu.onetbot.core.Vision.MAX_DIM, grid.cols + 1)) })
         bar.addView(label)
         bar.addView(b("Tự dò") { onAuto(this) })
         bar.addView(b("Lưu") { onSave(grid) })

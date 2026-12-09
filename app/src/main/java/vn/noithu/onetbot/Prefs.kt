@@ -42,7 +42,10 @@ class Prefs(ctx: Context) {
         val p = s.split(",")
         if (p.size != 6) return null
         return try {
-            Grid(p[0].toFloat(), p[1].toFloat(), p[2].toFloat(), p[3].toFloat(), p[4].toInt(), p[5].toInt())
+            val g = Grid(p[0].toFloat(), p[1].toFloat(), p[2].toFloat(), p[3].toFloat(), p[4].toInt(), p[5].toInt())
+            val ok = g.rows in 2..vn.noithu.onetbot.core.Vision.MAX_DIM && g.cols in 2..vn.noithu.onetbot.core.Vision.MAX_DIM &&
+                g.right - g.left > 50 && g.bottom - g.top > 50
+            if (ok) g else null
         } catch (e: NumberFormatException) { null }
     }
 

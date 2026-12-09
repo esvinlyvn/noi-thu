@@ -6,7 +6,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.os.Build
-import android.os.Environment
 import android.util.Log
 import vn.noithu.onetbot.core.Grid
 import java.io.File
@@ -33,10 +32,10 @@ object Logger {
 
     /** Gọi lại được nhiều lần: nếu vừa được cấp quyền thì chuyển sang thư mục ưu tiên hơn. */
     fun init(ctx: Context) {
+        installCrashHandler()
         if (chosen == 0) return
         val candidates = listOfNotNull(
             File("/mnt/shared/Pictures/OnetBot"),
-            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "OnetBot"),
             ctx.getExternalFilesDir(null)?.let { File(it, "OnetBot") },
             File(ctx.filesDir, "OnetBot"),
         )
@@ -58,6 +57,24 @@ object Logger {
         i("===== Onet Bot khởi động ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())} =====")
         i("Thiết bị: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), " +
             "màn ${dm.widthPixels}x${dm.heightPixels} dpi=${dm.densityDpi}, thư mục log=${dir}")
+    }
+
+    private var handlerInstalled = false
+
+    /** Ghi lại mọi lỗi làm văng app vào log.txt (ghi đồng bộ trước khi app đóng). */
+    fun installCrashHandler() {
+        if (handlerInstalled) return
+        handlerInstalled = true
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { th, ex ->
+            try {
+                val d = dir
+                if (d != null) FileOutputStream(File(d, "log.txt"), true).use {
+                    it.write("${fmt.format(Date())} CRASH luồng ${th.name}\n${Log.getStackTraceString(ex)}\n".toByteArray())
+                }
+            } catch (_: Throwable) {}
+            prev?.uncaughtException(th, ex)
+        }
     }
 
     fun i(msg: String) = write("I", msg, null)

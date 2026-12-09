@@ -4,7 +4,6 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
-import android.net.Uri
 import android.os.Build
 import android.app.Activity
 import android.content.Intent
@@ -57,13 +56,10 @@ class MainActivity : Activity() {
         root.addView(button("Bật dịch vụ Trợ năng") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
-        root.addView(button("Cấp quyền chụp màn hình dự phòng (nếu báo không chụp được)") { requestProjection() })
-        root.addView(button("Cấp quyền ghi log vào bộ nhớ chung") {
-            try {
-                startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
-            } catch (e: Exception) {
-                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-            }
+        root.addView(button("Hiện lại nút nổi") {
+            val svc = BotService.instance
+            if (svc == null) Toast.makeText(this, "Hãy bật dịch vụ Trợ năng trước", Toast.LENGTH_SHORT).show()
+            else { svc.showPanel(); Toast.makeText(this, "Đã hiện nút nổi", Toast.LENGTH_SHORT).show() }
         })
         root.addView(button("Mở game Onet Plus") {
             val i = packageManager.getLaunchIntentForPackage("com.onet.plus")
@@ -102,10 +98,15 @@ class MainActivity : Activity() {
     }
 
     private fun requestProjection() {
-        val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        Logger.i("Xin quyền MediaProjection")
-        @Suppress("DEPRECATION")
-        startActivityForResult(mpm.createScreenCaptureIntent(), REQ_PROJECTION)
+        try {
+            val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            Logger.i("Xin quyền MediaProjection")
+            @Suppress("DEPRECATION")
+            startActivityForResult(mpm.createScreenCaptureIntent(), REQ_PROJECTION)
+        } catch (t: Throwable) {
+            Logger.e("Không mở được hộp thoại xin quyền chụp", t)
+            Toast.makeText(this, "Lỗi xin quyền chụp: ${t.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -115,9 +116,14 @@ class MainActivity : Activity() {
         if (requestCode != REQ_PROJECTION) return
         Logger.i("Kết quả xin quyền chụp: ${if (resultCode == RESULT_OK) "ĐỒNG Ý" else "từ chối"}")
         if (resultCode == RESULT_OK && data != null) {
-            ProjectionService.start(this, resultCode, data)
-            Toast.makeText(this, "Đã bật chụp màn hình – quay lại game và bấm ▶", Toast.LENGTH_LONG).show()
-            moveTaskToBack(true)
+            try {
+                ProjectionService.start(this, resultCode, data)
+                Toast.makeText(this, "Đã bật chụp màn hình – quay lại game", Toast.LENGTH_LONG).show()
+                moveTaskToBack(true)
+            } catch (t: Throwable) {
+                Logger.e("Không khởi động được dịch vụ chụp", t)
+                Toast.makeText(this, "Lỗi bật chụp màn hình: ${t.message}", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -136,6 +142,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         Logger.init(this)
+        BotService.instance?.let { runCatching { it.showPanel() } }
         state.text = (if (BotService.instance != null) "✅ Dịch vụ đang bật – nút nổi đã hiện trên màn hình."
         else "⚠️ Dịch vụ chưa bật.") +
             (if (ProjectionService.instance != null) "\n✅ Chụp màn hình dự phòng: đang bật" else "") +
