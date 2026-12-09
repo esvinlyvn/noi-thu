@@ -60,6 +60,9 @@ class MainActivity : Activity() {
                 "2. Mở game, vào một màn chơi lúc bàn cờ còn đầy.\n" +
                 "3. Trên nút nổi: ▦ để kiểm tra/chỉnh lưới (khung xanh phải trùng bàn cờ, chấm đỏ nằm giữa từng ô) → Lưu.\n" +
                 "4. Bấm ▶ để tự chơi, ❚❚ để dừng.\n\n" +
+                "⚠ LDPlayer: ảnh chụp bằng quyền \"Bắt đầu ngay\" thường bị ĐEN ở vùng game. Hãy bật Root: " +
+                "Cài đặt LDPlayer → Cài đặt khác → Quyền ROOT → Bật → Lưu, khởi động lại giả lập. " +
+                "Bot sẽ tự chụp bằng root (nếu hiện hộp thoại Superuser thì bấm Cho phép/Luôn cho phép).\n\n" +
                 "Bot tự chụp màn hình, nhận dạng hình, tìm chuỗi nước đi phá hết bàn (ưu tiên nước giữ được nhiều đường nối nhất, " +
                 "tự đoán kiểu dồn ô của từng màn), rồi tự bấm."
         ))

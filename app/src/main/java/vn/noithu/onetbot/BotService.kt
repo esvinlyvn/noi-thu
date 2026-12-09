@@ -296,6 +296,9 @@ class BotService : AccessibilityService() {
     // ================================================================ chụp & bấm
 
     @Volatile private var a11yCaptureBroken = false
+    @Volatile private var useRoot = false
+    @Volatile private var rootChecked = false
+    private var blackFrames = 0
     private var projectionAsked = 0L
     /** đang chờ người dùng bấm "Bắt đầu ngay" → không báo lỗi chụp */
     private fun waitingProjection() = ProjectionService.instance == null && projectionAsked != 0L &&
@@ -306,12 +309,38 @@ class BotService : AccessibilityService() {
      * Trợ năng lỗi liên tục → tự mở hộp thoại xin quyền chụp màn hình (MediaProjection).
      */
     fun capture(): Frame? {
+        if (useRoot) {
+            RootCapture.grab()?.let { return it }
+            Logger.w("screencap root không chụp được, thử cách khác")
+        }
         ProjectionService.instance?.let { ps ->
             try {
                 val f = ps.grab()
-                if (f != null) return f
+                if (f != null) {
+                    if (RootCapture.isBlack(f)) {
+                        blackFrames++
+                        if (blackFrames == 1 || blackFrames % 20 == 0) Logger.w("MediaProjection trả ảnh ĐEN (lần $blackFrames) – giả lập không cho chụp game")
+                        if (!rootChecked) {
+                            rootChecked = true
+                            if (RootCapture.isAvailable()) {
+                                RootCapture.grab()?.let { r ->
+                                    useRoot = true
+                                    Logger.i("Chuyển sang chụp bằng root (screencap), ảnh ${r.w}x${r.h}, đen=${RootCapture.isBlack(r)}")
+                                    return r
+                                }
+                            }
+                        }
+                        if (!useRoot) setStatus("Ảnh chụp bị ĐEN – bật Root trong cài đặt LDPlayer rồi khởi động lại giả lập (xem app)")
+                    } else blackFrames = 0
+                    return f
+                }
                 Logger.w("MediaProjection chưa có khung hình")
             } catch (t: Throwable) { Logger.e("MediaProjection grab lỗi", t) }
+        }
+        // chưa có MediaProjection nhưng có root → dùng luôn root, khỏi xin quyền
+        if (Build.VERSION.SDK_INT < 30 && !rootChecked) {
+            rootChecked = true
+            if (RootCapture.isAvailable()) RootCapture.grab()?.let { useRoot = true; Logger.i("Chụp bằng root (screencap)"); return it }
         }
         // takeScreenshot của Trợ năng chỉ có từ Android 11
         if (Build.VERSION.SDK_INT >= 30 && !a11yCaptureBroken) {
@@ -459,6 +488,10 @@ class BotService : AccessibilityService() {
         try {
             while (running.get()) {
                 val probe = capture() ?: run { if (!waitingProjection()) setStatus("Không chụp được màn hình"); Thread.sleep(800); null } ?: continue
+                if (!useRoot && RootCapture.isBlack(probe)) {
+                    setStatus("Ảnh chụp bị ĐEN – bật Root trong cài đặt LDPlayer rồi khởi động lại giả lập (xem app)")
+                    Thread.sleep(1500); continue
+                }
                 // dùng lưới đã lưu; chưa có thì tự dò mỗi lần (không tự lưu để tránh lưu nhầm lưới sai)
                 val grid = prefs.grid(probe.w, probe.h) ?: Vision.detectGrid(probe.px, probe.w, probe.h)
                 if (grid == null) {
