@@ -52,6 +52,7 @@ class BotService : AccessibilityService() {
     private var editor: GridEditView? = null
 
     private val running = AtomicBoolean(false)
+    fun isRunning() = running.get()
     private var worker: Thread? = null
     private var lastShotAt = 0L
 
@@ -249,7 +250,7 @@ class BotService : AccessibilityService() {
                 Thread.sleep(150)
                 val f = capture()
                 ui { panel?.alpha = 1f }
-                if (f == null) { setStatus("Không chụp được màn hình – xem log.txt"); return@Thread }
+                if (f == null) { if (!waitingProjection()) setStatus("Không chụp được màn hình – xem log.txt"); return@Thread }
                 val saved = prefs.grid(f.w, f.h)
                 val auto = Vision.detectGrid(f.px, f.w, f.h)
                 Logger.i("Chỉnh lưới: ảnh ${f.w}x${f.h}, lưới đã lưu=$saved, tự dò=$auto")
@@ -296,6 +297,9 @@ class BotService : AccessibilityService() {
 
     @Volatile private var a11yCaptureBroken = false
     private var projectionAsked = 0L
+    /** đang chờ người dùng bấm "Bắt đầu ngay" → không báo lỗi chụp */
+    private fun waitingProjection() = ProjectionService.instance == null && projectionAsked != 0L &&
+        SystemClock.uptimeMillis() - projectionAsked < 30000
 
     /**
      * Chụp màn hình: ưu tiên MediaProjection nếu đã cấp; nếu không dùng takeScreenshot của Trợ năng.
@@ -454,7 +458,7 @@ class BotService : AccessibilityService() {
 
         try {
             while (running.get()) {
-                val probe = capture() ?: run { setStatus("Không chụp được màn hình"); Thread.sleep(800); null } ?: continue
+                val probe = capture() ?: run { if (!waitingProjection()) setStatus("Không chụp được màn hình"); Thread.sleep(800); null } ?: continue
                 // dùng lưới đã lưu; chưa có thì tự dò mỗi lần (không tự lưu để tránh lưu nhầm lưới sai)
                 val grid = prefs.grid(probe.w, probe.h) ?: Vision.detectGrid(probe.px, probe.w, probe.h)
                 if (grid == null) {

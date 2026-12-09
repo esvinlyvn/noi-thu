@@ -66,6 +66,7 @@ class ProjectionService : Service() {
             setup(h)
             instance = this
             Logger.i("MediaProjection sẵn sàng ${curW}x$curH")
+            BotService.instance?.let { if (!it.isRunning()) it.setStatus("Đã bật chụp màn hình – bấm ▦ chỉnh lưới hoặc ▶ chạy") }
         } catch (t: Throwable) {
             Logger.e("Không khởi động được MediaProjection", t)
             stopSelf()
