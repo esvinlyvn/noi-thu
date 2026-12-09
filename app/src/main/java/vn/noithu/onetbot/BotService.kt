@@ -80,6 +80,11 @@ class BotService : AccessibilityService() {
 
     // ================================================================ lớp phủ nút nổi
 
+    /** Chạy trên luồng giao diện, nuốt lỗi (ghi log) để không làm văng dịch vụ. */
+    private fun ui(f: () -> Unit) {
+        main.post { try { f() } catch (t: Throwable) { Logger.e("Lỗi giao diện", t) } }
+    }
+
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun overlayParams(w: Int, h: Int, touchable: Boolean = true) = WindowManager.LayoutParams(
@@ -101,7 +106,9 @@ class BotService : AccessibilityService() {
         minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
         setPadding(dp(8), dp(4), dp(8), dp(4))
         background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(0xFF1E88E5.toInt()) }
-        setOnClickListener { onClick() }
+        setOnClickListener {
+            try { onClick() } catch (t: Throwable) { Logger.e("Lỗi nút $text", t); setStatus("Lỗi: ${t.message}") }
+        }
         layoutParams = LinearLayout.LayoutParams(dp(40), dp(36)).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }
     }
 
@@ -155,7 +162,7 @@ class BotService : AccessibilityService() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
-        main.postDelayed({ clampPanel() }, 300)
+        main.postDelayed({ runCatching { clampPanel() } }, 300)
     }
 
     /** Giữ nút nổi luôn nằm trong màn hình (sau khi xoay ngang/dọc). */
@@ -175,7 +182,7 @@ class BotService : AccessibilityService() {
 
     /** Khi đang chạy chỉ để lại nút ❚❚ nhỏ (để không đè lên bàn cờ / không lọt vào ảnh chụp). */
     private fun setCompact(on: Boolean) {
-        main.post {
+        ui {
             for (v in compactViews) v.visibility = if (on) View.GONE else View.VISIBLE
             status?.visibility = if (on) View.GONE else View.VISIBLE
         }
@@ -191,7 +198,7 @@ class BotService : AccessibilityService() {
 
     fun setStatus(s: String) {
         Logger.i("[trạng thái] " + s.replace("\n", " | "))
-        main.post { status?.text = s }
+        ui { status?.text = s }
     }
 
     private fun panelRect(): Rect? {
@@ -229,10 +236,10 @@ class BotService : AccessibilityService() {
         Thread {
             try {
                 // ẩn bảng điều khiển để không lọt vào ảnh
-                main.post { panel?.alpha = 0f }
+                ui { panel?.alpha = 0f }
                 Thread.sleep(150)
                 val f = capture()
-                main.post { panel?.alpha = 1f }
+                ui { panel?.alpha = 1f }
                 if (f == null) { setStatus("Không chụp được màn hình – xem log.txt"); return@Thread }
                 val saved = prefs.grid(f.w, f.h)
                 val auto = Vision.detectGrid(f.px, f.w, f.h)
@@ -241,13 +248,13 @@ class BotService : AccessibilityService() {
                 val rd = Vision.readBoard(f.px, f.w, f.h, g, prefs.matchThreshold, prefs.maxGroup)
                 Logger.saveFrame("chinh_luoi", f.px, f.w, f.h, g, rd.cells)
                 if (auto == null && saved == null) setStatus("Không tự dò được bàn cờ – hãy kéo khung xanh trùng bàn cờ")
-                main.post {
+                ui {
                     try { showEditor(f, g) } catch (t: Throwable) {
                         Logger.e("Mở màn chỉnh lưới lỗi", t); setStatus("Lỗi mở chỉnh lưới: ${t.message}")
                     }
                 }
             } catch (t: Throwable) {
-                main.post { panel?.alpha = 1f }
+                ui { panel?.alpha = 1f }
                 Logger.e("Chỉnh lưới lỗi", t)
                 setStatus("Lỗi chỉnh lưới: ${t.message}")
             }
@@ -379,7 +386,7 @@ class BotService : AccessibilityService() {
             .build()
         val latch = CountDownLatch(1)
         var ok = false
-        main.post {
+        ui {
             val sent = dispatchGesture(gd, object : GestureResultCallback() {
                 override fun onCompleted(g: GestureDescription?) { ok = true; latch.countDown() }
                 override fun onCancelled(g: GestureDescription?) { latch.countDown() }
@@ -395,9 +402,9 @@ class BotService : AccessibilityService() {
         val pr = panelRect()
         val overlaps = g != null && pr != null &&
             Rect.intersects(pr, Rect(g.left.toInt(), g.top.toInt(), g.right.toInt(), g.bottom.toInt()))
-        if (overlaps) { main.post { panel?.alpha = 0f }; Thread.sleep(120) }
+        if (overlaps) { ui { panel?.alpha = 0f }; Thread.sleep(120) }
         val f = capture()
-        if (overlaps) main.post { panel?.alpha = 1f }
+        if (overlaps) ui { panel?.alpha = 1f }
         return f
     }
 
@@ -412,9 +419,9 @@ class BotService : AccessibilityService() {
 
     fun stopBot(msg: String) {
         running.set(false)
-        main.post { playBtn?.text = "▶" }
+        ui { playBtn?.text = "▶" }
         setCompact(false)
-        main.postDelayed({ clampPanel() }, 200)
+        main.postDelayed({ runCatching { clampPanel() } }, 200)
         setStatus(msg)
     }
 
@@ -443,7 +450,7 @@ class BotService : AccessibilityService() {
                     Logger.saveFrame("khong_thay_ban", probe.px, probe.w, probe.h)
                     setStatus("Không thấy bàn cờ – bấm ▦ để chỉnh lưới"); Thread.sleep(1000); continue
                 }
-                if (!movedPanel) { Thread.sleep(150); main.post { movePanelOffBoard(grid, probe.w, probe.h) }; movedPanel = true; Thread.sleep(250); continue }
+                if (!movedPanel) { Thread.sleep(150); ui { movePanelOffBoard(grid, probe.w, probe.h) }; movedPanel = true; Thread.sleep(250); continue }
                 val frame = if (panelRect()?.let { Rect.intersects(it, Rect(grid.left.toInt(), grid.top.toInt(), grid.right.toInt(), grid.bottom.toInt())) } == true)
                     captureClean(grid) ?: continue else probe
 

@@ -42,6 +42,16 @@ class MainActivity : Activity() {
         fun button(s: String, f: () -> Unit) = Button(this).apply { text = s; isAllCaps = false; setOnClickListener { f() } }
 
         root.addView(text("Onet Bot – tự chơi Pikachu / Onet", 20f))
+        Logger.lastCrash(this)?.let { crash ->
+            root.addView(text("⚠️ Lần trước app bị lỗi văng. Bấm nút dưới để copy rồi dán gửi cho người hỗ trợ:", 14f))
+            root.addView(text(crash.lines().take(8).joinToString("\n"), 11f))
+            root.addView(button("Copy thông tin lỗi") {
+                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("onetbot-crash", crash))
+                Toast.makeText(this, "Đã copy – dán vào tin nhắn để gửi", Toast.LENGTH_LONG).show()
+            })
+            root.addView(button("Xoá thông báo lỗi") { Logger.clearCrash(this); recreate() })
+        }
         state = text("")
         root.addView(state)
         root.addView(text(

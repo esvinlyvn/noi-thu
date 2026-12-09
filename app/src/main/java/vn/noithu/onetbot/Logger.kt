@@ -31,7 +31,13 @@ object Logger {
     private var chosen = Int.MAX_VALUE
 
     /** Gọi lại được nhiều lần: nếu vừa được cấp quyền thì chuyển sang thư mục ưu tiên hơn. */
+    @Volatile private var appCtx: Context? = null
+
+    fun lastCrash(ctx: Context): String? = ctx.getSharedPreferences("crash", Context.MODE_PRIVATE).getString("last", null)
+    fun clearCrash(ctx: Context) = ctx.getSharedPreferences("crash", Context.MODE_PRIVATE).edit().remove("last").apply()
+
     fun init(ctx: Context) {
+        appCtx = ctx.applicationContext
         installCrashHandler()
         if (chosen == 0) return
         val candidates = listOfNotNull(
@@ -69,6 +75,12 @@ object Logger {
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { th, ex ->
             try {
+                appCtx?.getSharedPreferences("crash", Context.MODE_PRIVATE)?.edit()
+                    ?.putString("last", "${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())} luồng ${th.name}\n" +
+                        "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) ${Build.MODEL}\n" + Log.getStackTraceString(ex).take(6000))
+                    ?.commit()
+            } catch (_: Throwable) {}
+            try {
                 val d = dir
                 if (d != null) FileOutputStream(File(d, "log.txt"), true).use {
                     it.write("${fmt.format(Date())} CRASH luồng ${th.name}\n${Log.getStackTraceString(ex)}\n".toByteArray())
@@ -96,14 +108,36 @@ object Logger {
     }
 
     /** Lưu ảnh chụp kèm lưới + nhãn đã nhận diện (để kiểm tra). */
+    private val pending = java.util.concurrent.atomic.AtomicInteger(0)
+    private val lastSaved = HashMap<String, Long>()
+
+    /**
+     * Lưu ảnh debug. Giới hạn: mỗi tên tối đa 1 lần / 15 giây, chỉ 1 ảnh chờ ghi tại một thời điểm,
+     * ảnh được thu nhỏ trước khi giữ lại (tránh tràn bộ nhớ khi chạy lâu).
+     */
     fun saveFrame(name: String, px: IntArray, w: Int, h: Int, grid: Grid? = null, cells: IntArray? = null) {
         val d = dir ?: return
-        val copy = px.copyOf()
+        val now = android.os.SystemClock.uptimeMillis()
+        synchronized(lastSaved) {
+            if (now - (lastSaved[name] ?: -100_000L) < 15_000) return
+            if (pending.get() > 0) return
+            lastSaved[name] = now
+            pending.incrementAndGet()
+        }
+        val copy: Bitmap
+        try {
+            val full = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+            val scale = minOf(1f, 1280f / maxOf(w, h))
+            copy = if (scale < 1f) Bitmap.createScaledBitmap(full, (w * scale).toInt(), (h * scale).toInt(), true).also { full.recycle() }
+            else full.copy(Bitmap.Config.ARGB_8888, true).also { full.recycle() }
+        } catch (t: Throwable) { pending.decrementAndGet(); return }
+        val sc = copy.width.toFloat() / w
         io.execute {
             try {
-                val bmp = Bitmap.createBitmap(copy, w, h, Bitmap.Config.ARGB_8888).copy(Bitmap.Config.ARGB_8888, true)
+                val bmp = copy
                 if (grid != null) {
                     val c = Canvas(bmp)
+                    c.scale(sc, sc)
                     val line = Paint().apply { color = Color.GREEN; strokeWidth = 2f; style = Paint.Style.STROKE }
                     val txt = Paint().apply { color = Color.RED; textSize = grid.cellH * 0.32f; isFakeBoldText = true }
                     val bg = Paint().apply { color = 0xCCFFFFFF.toInt() }
@@ -119,6 +153,7 @@ object Logger {
                 FileOutputStream(File(d, "$name.png")).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 bmp.recycle()
             } catch (t: Throwable) { Log.e(TAG, "saveFrame", t) }
+            finally { pending.decrementAndGet() }
         }
     }
 }
