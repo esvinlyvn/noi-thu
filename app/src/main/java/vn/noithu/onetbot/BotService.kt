@@ -312,8 +312,8 @@ class BotService : AccessibilityService() {
     fun capture(): Frame? {
         // Có root → chụp bằng screencap (LDPlayer: MediaProjection thường ra ảnh đen)
         if (!rootChecked) { rootChecked = true; useRoot = RootCapture.isAvailable() }
-        if (useRoot && RootCapture.failures < 6) {
-            RootCapture.grab()?.let { return it }
+        if (useRoot && RootCapture.failures < 12) {
+            repeat(2) { RootCapture.grab()?.let { return it } }
         }
         ProjectionService.instance?.let { ps ->
             try {
@@ -411,7 +411,7 @@ class BotService : AccessibilityService() {
     }
 
     private fun tap(x: Float, y: Float): Boolean {
-        if (useRoot && RootCapture.failures < 6) return RootCapture.tap(listOf(x to y))
+        if (useRoot) return RootCapture.tap(listOf(x to y))
         val path = Path().apply { moveTo(x, y) }
         val gd = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 45))

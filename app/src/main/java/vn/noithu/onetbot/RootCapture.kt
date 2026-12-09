@@ -22,11 +22,20 @@ object RootCapture {
     private var stdin: OutputStream? = null
     private val lines = LinkedBlockingQueue<String>()
     private var seq = 0
-    private lateinit var rawFile: File
+    /** Các chỗ thử ghi ảnh (root ghi, app đọc); chỗ nào hỏng thì chuyển sang chỗ kế tiếp. */
+    private val rawFiles = ArrayList<File>()
+    private var fileIdx = 0
+    private val rawFile get() = rawFiles[fileIdx % rawFiles.size]
     @Volatile var failures = 0; private set
+    private var okCount = 0
+    private var diagCount = 0
 
     fun init(ctx: Context) {
-        rawFile = File(ctx.cacheDir, "sc.raw")
+        if (rawFiles.isNotEmpty()) return
+        rawFiles += File(ctx.cacheDir, "sc.raw")
+        ctx.externalCacheDir?.let { rawFiles += File(it, "sc.raw") }
+        rawFiles += File("/sdcard/Download/onetbot_sc.raw")
+        rawFiles += File("/data/local/tmp/onetbot_sc.raw")
     }
 
     fun isAvailable(): Boolean {
@@ -62,9 +71,11 @@ object RootCapture {
     /** Chạy lệnh trong phiên su, trả về output (null nếu lỗi/quá giờ). */
     @Synchronized fun run(cmd: String, timeoutMs: Long = 5000): String? {
         if (!ensureShell()) return null
-        val marker = "__onet_done_${++seq}__"
+        val n = ++seq
+        val marker = "__onet_done_${n}__"
         return try {
-            stdin!!.write("$cmd\necho $marker\n".toByteArray())
+            // dấu kết thúc được ghép trong shell để dòng lệnh (nếu bị in lại) không trùng dấu
+            stdin!!.write("$cmd\necho __onet_do\"\"ne_${n}__\n".toByteArray())
             stdin!!.flush()
             val sb = StringBuilder()
             val end = System.currentTimeMillis() + timeoutMs
@@ -91,11 +102,22 @@ object RootCapture {
     /** screencap ra file thô trong cache của app rồi đọc: header (w,h,format[,dataspace]) + RGBA. */
     fun grab(): BotService.Frame? {
         try {
-            val path = rawFile.absolutePath
+            if (rawFiles.isEmpty()) return null
+            val f = rawFile
+            val path = f.absolutePath
+            val t0 = System.currentTimeMillis()
             val out = run("rm -f $path; screencap $path; chmod 666 $path", 8000) ?: run { failures++; return null }
-            if (!rawFile.exists() || rawFile.length() < 16) {
+            if (!f.exists() || f.length() < 16) {
                 failures++
-                if (failures <= 3 || failures % 20 == 0) Logger.w("screencap không tạo được file (lần $failures): ${out.take(300)}")
+                if (diagCount < 4) {
+                    diagCount++
+                    val diag = run("id; getenforce; ls -lZ ${f.parent}; screencap $path; echo rc=\$?; ls -lZ $path", 10000)
+                    Logger.w("screencap không đọc được file $path (lần $failures, app thấy exists=${f.exists()} len=${f.length()}), " +
+                        "output='${out.take(200)}', chẩn đoán:\n$diag")
+                } else if (failures % 20 == 0) Logger.w("screencap vẫn lỗi (lần $failures) $path")
+                // đổi chỗ ghi file cho lần sau
+                fileIdx++
+                Logger.i("Thử chỗ ghi ảnh khác: ${rawFile.absolutePath}")
                 return null
             }
             val buf = rawFile.readBytes()
@@ -117,7 +139,10 @@ object RootCapture {
                 j += 4
             }
             failures = 0
-            return BotService.Frame(px, w, h)
+            val fr = BotService.Frame(px, w, h)
+            okCount++
+            if (okCount <= 2 || okCount % 200 == 0) Logger.i("screencap root OK #$okCount: ${w}x$h fmt=$fmt ${System.currentTimeMillis() - t0}ms, file=$path, đen=${isBlack(fr)}")
+            return fr
         } catch (t: Throwable) {
             failures++
             Logger.e("screencap root lỗi", t)
