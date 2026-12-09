@@ -2,7 +2,7 @@
 
 App Android hiện **nút nổi** trên game, **tự chụp màn hình → nhận diện bàn cờ → tính nước → tự bấm**.
 
-📦 File cài: [`release/OnetBot.apk`](release/OnetBot.apk) (Android 11 trở lên).
+📦 File cài: [`release/OnetBot.apk`](release/OnetBot.apk) (Android 7 trở lên, kể cả giả lập LDPlayer Android 9).
 
 ## Cài & dùng
 1. Cài `OnetBot.apk` (cho phép "cài từ nguồn không xác định").

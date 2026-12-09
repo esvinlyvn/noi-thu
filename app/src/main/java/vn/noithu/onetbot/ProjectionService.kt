@@ -75,11 +75,9 @@ class ProjectionService : Service() {
 
     private fun realSize(): Pair<Int, Int> {
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        val b = wm.maximumWindowMetrics.bounds
-        // hướng hiện tại
         val dm = DisplayMetrics()
         @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(dm)
-        return if (dm.widthPixels > 0) dm.widthPixels to dm.heightPixels else b.width() to b.height()
+        return dm.widthPixels to dm.heightPixels
     }
 
     private fun setup(h: Handler) {
@@ -155,9 +153,11 @@ class ProjectionService : Service() {
 
     private fun startAsForeground() {
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(NotificationChannel("cap", "Chụp màn hình", NotificationManager.IMPORTANCE_LOW))
-        val n = Notification.Builder(this, "cap")
-            .setContentTitle("Onet Bot đang chụp màn hình")
+        val b = if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(NotificationChannel("cap", "Chụp màn hình", NotificationManager.IMPORTANCE_LOW))
+            Notification.Builder(this, "cap")
+        } else @Suppress("DEPRECATION") Notification.Builder(this)
+        val n = b.setContentTitle("Onet Bot đang chụp màn hình")
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .build()
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
@@ -184,8 +184,8 @@ class ProjectionService : Service() {
         @Volatile var instance: ProjectionService? = null
 
         fun start(ctx: Context, code: Int, data: Intent) {
-            ctx.startForegroundService(Intent(ctx, ProjectionService::class.java)
-                .putExtra(EXTRA_CODE, code).putExtra(EXTRA_DATA, data))
+            val i = Intent(ctx, ProjectionService::class.java).putExtra(EXTRA_CODE, code).putExtra(EXTRA_DATA, data)
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
         }
     }
 }

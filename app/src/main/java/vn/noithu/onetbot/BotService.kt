@@ -9,6 +9,7 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -96,7 +97,15 @@ class BotService : AccessibilityService() {
             (if (touchable) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
         PixelFormat.TRANSLUCENT,
     ).apply {
-        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        if (Build.VERSION.SDK_INT >= 30) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        else if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+    }
+
+    /** Kích thước màn hình thật theo hướng hiện tại (chạy được cả Android 7–9). */
+    private fun screenSize(): Pair<Int, Int> {
+        val dm = android.util.DisplayMetrics()
+        @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(dm)
+        return dm.widthPixels to dm.heightPixels
     }
 
     private fun smallButton(text: String, onClick: () -> Unit) = Button(this).apply {
@@ -169,11 +178,11 @@ class BotService : AccessibilityService() {
     private fun clampPanel() {
         val p = panel ?: return
         val lp = panelParams ?: return
-        val b = wm.currentWindowMetrics.bounds
+        val (sw, sh) = screenSize()
         val pw = if (p.width > 0) p.width else dp(180)
         val ph = if (p.height > 0) p.height else dp(60)
-        val nx = lp.x.coerceIn(0, maxOf(0, b.width() - pw))
-        val ny = lp.y.coerceIn(0, maxOf(0, b.height() - ph))
+        val nx = lp.x.coerceIn(0, maxOf(0, sw - pw))
+        val ny = lp.y.coerceIn(0, maxOf(0, sh - ph))
         if (nx != lp.x || ny != lp.y) {
             lp.x = nx; lp.y = ny
             runCatching { wm.updateViewLayout(p, lp) }
@@ -300,7 +309,8 @@ class BotService : AccessibilityService() {
                 Logger.w("MediaProjection chưa có khung hình")
             } catch (t: Throwable) { Logger.e("MediaProjection grab lỗi", t) }
         }
-        if (!a11yCaptureBroken) {
+        // takeScreenshot của Trợ năng chỉ có từ Android 11
+        if (Build.VERSION.SDK_INT >= 30 && !a11yCaptureBroken) {
             val f = captureA11y()
             if (f != null) return f
             a11yCaptureBroken = true
@@ -334,6 +344,7 @@ class BotService : AccessibilityService() {
         else -> "code $c"
     }
 
+    @android.annotation.TargetApi(30)
     private fun captureA11y(): Frame? {
         for (attempt in 0 until 4) {
             val wait = 340 - (SystemClock.uptimeMillis() - lastShotAt)
