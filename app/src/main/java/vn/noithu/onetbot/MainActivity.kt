@@ -99,12 +99,16 @@ class MainActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(root) })
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
-        if (intent?.getBooleanExtra(EXTRA_REQ_PROJECTION, false) == true) requestProjection()
+        // chỉ hỏi 1 lần (không hỏi lại khi màn hình xoay làm Activity tạo lại)
+        if (savedInstanceState == null && intent?.getBooleanExtra(EXTRA_REQ_PROJECTION, false) == true) {
+            intent.removeExtra(EXTRA_REQ_PROJECTION)
+            requestProjection()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_REQ_PROJECTION, false)) requestProjection()
+        if (intent.getBooleanExtra(EXTRA_REQ_PROJECTION, false) && ProjectionService.instance == null) requestProjection()
     }
 
     private fun requestProjection() {
