@@ -10,7 +10,7 @@ App Android hiện **nút nổi** trên game, **tự chụp màn hình → nhậ
    (Trên Android 13+ nếu bị chặn "cài đặt hạn chế": vào *Cài đặt → Ứng dụng → Onet Bot → ⋮ → Cho phép cài đặt hạn chế*.)
 3. Mở game, vào màn chơi lúc **bàn còn đầy**.
 4. Nút nổi: **▦** kiểm tra lưới (khung xanh trùng bàn cờ, chấm đỏ ở giữa mỗi ô; kéo góc / Hàng± / Cột± / Tự dò) → **Lưu**.
-5. **▶** chạy, **■** dừng. **Phím giảm âm lượng** = dừng khẩn cấp. Kéo nút nổi bằng biểu tượng ⠿.
+5. **▶** chạy, **■** dừng. Kéo nút nổi bằng biểu tượng ⠿.
 
 ## Cách bot chơi
 - **Chụp**: `AccessibilityService.takeScreenshot` (không cần quyền ghi màn hình riêng).

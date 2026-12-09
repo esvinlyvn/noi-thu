@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">Onet Bot</string>
     <string name="service_label">Onet Bot – tự chơi Pikachu/Onet</string>
-    <string name="service_desc">Hiện nút nổi trên màn hình, tự chụp màn hình bàn cờ Onet/Pikachu, tính nước đi an toàn nhất và tự bấm. Chỉ hoạt động khi bạn bấm nút ▶ trên lớp phủ.</string>
+    <string name="service_desc">Onet Bot chỉ dùng quyền này để: chụp màn hình bàn cờ và tự chạm vào ô cần nối. App không đọc nội dung bạn gõ, không gửi dữ liệu đi đâu và chỉ hoạt động khi bạn bấm ▶ trên nút nổi.</string>
 </resources>

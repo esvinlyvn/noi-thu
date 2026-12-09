@@ -15,7 +15,6 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import android.view.Gravity as VGravity
-import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -35,7 +34,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Dịch vụ trợ năng: hiện nút nổi, tự chụp màn hình (takeScreenshot), tự tính nước, tự bấm (dispatchGesture).
- * Bấm phím Giảm âm lượng để dừng khẩn cấp.
  */
 class BotService : AccessibilityService() {
 
@@ -69,14 +67,6 @@ class BotService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
 
     override fun onInterrupt() { stopBot("Bị hệ thống ngắt") }
-
-    override fun onKeyEvent(event: KeyEvent): Boolean {
-        if (running.get() && event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
-            if (event.action == KeyEvent.ACTION_UP) stopBot("Đã dừng (phím âm lượng)")
-            return true
-        }
-        return false
-    }
 
     override fun onDestroy() {
         running.set(false)
