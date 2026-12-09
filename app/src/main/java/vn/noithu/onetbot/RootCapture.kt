@@ -1,56 +1,112 @@
 package vn.noithu.onetbot
 
-import java.io.DataInputStream
+import android.content.Context
+import java.io.BufferedReader
 import java.io.File
+import java.io.InputStreamReader
+import java.io.OutputStream
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 /**
- * Chụp màn hình bằng `su -c screencap` (cần bật Root trong cài đặt giả lập).
- * Dùng khi MediaProjection trả ảnh đen (LDPlayer vẽ game bằng GPU của máy thật nên
- * màn hình ảo của MediaProjection không thấy game, còn screencap thì thấy).
+ * Chụp màn hình và chạm bằng root (cần bật Root trong cài đặt giả lập).
+ * LDPlayer vẽ game bằng GPU máy thật nên MediaProjection thường thấy màn đen,
+ * còn `screencap` (cùng cách LDPlayer/adb chụp) thì thấy game. Chạm bằng `input tap`
+ * đi thẳng vào hệ thống như chạm thật.
+ * Dùng một phiên `su` chạy suốt để khỏi hỏi quyền/khởi động lại su mỗi lần.
  */
 object RootCapture {
     @Volatile private var available: Boolean? = null
+    var shellCmd = "su"
+    private var proc: Process? = null
+    private var stdin: OutputStream? = null
+    private val lines = LinkedBlockingQueue<String>()
+    private var seq = 0
+    private lateinit var rawFile: File
+    @Volatile var failures = 0; private set
+
+    fun init(ctx: Context) {
+        rawFile = File(ctx.cacheDir, "sc.raw")
+    }
 
     fun isAvailable(): Boolean {
         available?.let { return it }
         val ok = try {
             val hasSu = listOf("/system/xbin/su", "/system/bin/su", "/sbin/su", "/su/bin/su", "/system/sbin/su")
                 .any { File(it).exists() }
-            if (!hasSu) false else {
-                val p = ProcessBuilder("su", "-c", "id").redirectErrorStream(true).start()
-                val out = p.inputStream.bufferedReader().readText()
-                p.waitFor()
-                out.contains("uid=0")
-            }
-        } catch (t: Throwable) { false }
+            hasSu && run("id", 20_000)?.contains("uid=0") == true
+        } catch (t: Throwable) { Logger.e("kiểm tra su lỗi", t); false }
         Logger.i("Root (su): ${if (ok) "CÓ" else "không có"}")
         available = ok
         return ok
     }
 
-    /** Ảnh thô của screencap: header (w,h,format[,dataspace]) + w*h*4 byte RGBA. */
-    fun grab(): BotService.Frame? {
-        var p: Process? = null
-        try {
-            p = ProcessBuilder("su", "-c", "screencap").start()
-            val inp = DataInputStream(p.inputStream.buffered(1 shl 16))
-            val hdr = ByteArray(12)
-            inp.readFully(hdr)
-            fun le(o: Int) = (hdr[o].toInt() and 255) or ((hdr[o + 1].toInt() and 255) shl 8) or
-                ((hdr[o + 2].toInt() and 255) shl 16) or ((hdr[o + 3].toInt() and 255) shl 24)
-            val w = le(0); val h = le(4); val fmt = le(8)
-            if (w <= 0 || h <= 0 || w > 8000 || h > 8000) { Logger.w("screencap header lạ $w x $h"); return null }
-            if (fmt != 1 && fmt != 2 && fmt != 5) { Logger.w("screencap định dạng $fmt chưa hỗ trợ"); return null }
-            val n = w * h * 4
-            val buf = ByteArray(n + 4)
-            var got = 0
-            while (got < buf.size) {
-                val r = inp.read(buf, got, buf.size - got)
-                if (r < 0) break
-                got += r
+    @Synchronized private fun ensureShell(): Boolean {
+        proc?.let { p ->
+            try { p.exitValue(); proc = null } catch (_: IllegalThreadStateException) { return true }
+        }
+        return try {
+            val p = ProcessBuilder(shellCmd).redirectErrorStream(true).start()
+            proc = p; stdin = p.outputStream; lines.clear()
+            Thread({
+                try {
+                    val r = BufferedReader(InputStreamReader(p.inputStream))
+                    while (true) { val l = r.readLine() ?: break; lines.offer(l) }
+                } catch (_: Throwable) {}
+                lines.offer("\u0000EOF")
+            }, "su-reader").apply { isDaemon = true }.start()
+            true
+        } catch (t: Throwable) { Logger.e("không mở được su", t); proc = null; false }
+    }
+
+    /** Chạy lệnh trong phiên su, trả về output (null nếu lỗi/quá giờ). */
+    @Synchronized fun run(cmd: String, timeoutMs: Long = 5000): String? {
+        if (!ensureShell()) return null
+        val marker = "__onet_done_${++seq}__"
+        return try {
+            stdin!!.write("$cmd\necho $marker\n".toByteArray())
+            stdin!!.flush()
+            val sb = StringBuilder()
+            val end = System.currentTimeMillis() + timeoutMs
+            while (true) {
+                val left = end - System.currentTimeMillis()
+                if (left <= 0) { Logger.w("su quá giờ: $cmd"); kill(); return null }
+                val l = lines.poll(left, TimeUnit.MILLISECONDS) ?: continue
+                if (l == "\u0000EOF") { Logger.w("phiên su đã đóng (bị từ chối?) khi chạy: $cmd → $sb"); proc = null; return null }
+                if (l.endsWith(marker)) { sb.append(l.removeSuffix(marker)); break }
+                sb.append(l).append('\n')
             }
-            // Android 10+ có thêm 4 byte dataspace sau header
-            val off = when (got) { n + 4 -> 4; n -> 0; else -> { Logger.w("screencap thiếu dữ liệu $got/$n"); return null } }
+            sb.toString()
+        } catch (t: Throwable) { Logger.e("su lỗi: $cmd", t); kill(); null }
+    }
+
+    private fun kill() { try { proc?.destroy() } catch (_: Throwable) {}; proc = null }
+
+    /** Chạm bằng `input tap` (chạy tuần tự các điểm). */
+    fun tap(points: List<Pair<Float, Float>>): Boolean {
+        val cmd = points.joinToString("; ") { "input tap ${it.first.toInt()} ${it.second.toInt()}" }
+        return run(cmd, 8000) != null
+    }
+
+    /** screencap ra file thô trong cache của app rồi đọc: header (w,h,format[,dataspace]) + RGBA. */
+    fun grab(): BotService.Frame? {
+        try {
+            val path = rawFile.absolutePath
+            val out = run("rm -f $path; screencap $path; chmod 666 $path", 8000) ?: run { failures++; return null }
+            if (!rawFile.exists() || rawFile.length() < 16) {
+                failures++
+                if (failures <= 3 || failures % 20 == 0) Logger.w("screencap không tạo được file (lần $failures): ${out.take(300)}")
+                return null
+            }
+            val buf = rawFile.readBytes()
+            fun le(o: Int) = (buf[o].toInt() and 255) or ((buf[o + 1].toInt() and 255) shl 8) or
+                ((buf[o + 2].toInt() and 255) shl 16) or ((buf[o + 3].toInt() and 255) shl 24)
+            val w = le(0); val h = le(4); val fmt = le(8)
+            if (w <= 0 || h <= 0 || w > 8000 || h > 8000) { failures++; Logger.w("screencap header lạ $w x $h"); return null }
+            if (fmt != 1 && fmt != 2 && fmt != 5) { failures++; Logger.w("screencap định dạng $fmt chưa hỗ trợ"); return null }
+            val n = w * h * 4
+            // Android 9+ có thêm 4 byte dataspace sau header
+            val off = when (buf.size - n) { 16 -> 16; 12 -> 12; else -> { failures++; Logger.w("screencap kích thước lạ ${buf.size} cho $w x $h"); return null } }
             val px = IntArray(w * h)
             var j = off
             val bgra = fmt == 5
@@ -60,12 +116,12 @@ object RootCapture {
                 else (0xFF shl 24) or (a shl 16) or (b shl 8) or c
                 j += 4
             }
+            failures = 0
             return BotService.Frame(px, w, h)
         } catch (t: Throwable) {
+            failures++
             Logger.e("screencap root lỗi", t)
             return null
-        } finally {
-            try { p?.destroy() } catch (_: Throwable) {}
         }
     }
 
