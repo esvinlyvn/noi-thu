@@ -173,7 +173,7 @@ class BotService : AccessibilityService() {
         }
     }
 
-    /** Khi đang chạy chỉ để lại nút ■ nhỏ (để không đè lên bàn cờ / không lọt vào ảnh chụp). */
+    /** Khi đang chạy chỉ để lại nút ❚❚ nhỏ (để không đè lên bàn cờ / không lọt vào ảnh chụp). */
     private fun setCompact(on: Boolean) {
         main.post {
             for (v in compactViews) v.visibility = if (on) View.GONE else View.VISIBLE
