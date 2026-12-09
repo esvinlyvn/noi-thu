@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Onet Bot</string>
+    <string name="service_label">Onet Bot – tự chơi Pikachu/Onet</string>
+    <string name="service_desc">Hiện nút nổi trên màn hình, tự chụp màn hình bàn cờ Onet/Pikachu, tính nước đi an toàn nhất và tự bấm. Chỉ hoạt động khi bạn bấm nút ▶ trên lớp phủ.</string>
+</resources>
