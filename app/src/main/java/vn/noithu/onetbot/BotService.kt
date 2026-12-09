@@ -405,7 +405,7 @@ class BotService : AccessibilityService() {
 
     private fun startBot() {
         if (!running.compareAndSet(false, true)) return
-        playBtn?.text = "■"
+        playBtn?.text = "❚❚"
         setCompact(true)
         worker = Thread({ loop() }, "onet-bot").also { it.start() }
     }

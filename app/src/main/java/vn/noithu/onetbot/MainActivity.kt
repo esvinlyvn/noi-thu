@@ -49,7 +49,7 @@ class MainActivity : Activity() {
                 "1. Bấm \"Bật dịch vụ Trợ năng\" → chọn Onet Bot → Bật (cho phép chụp màn hình và thao tác).\n" +
                 "2. Mở game, vào một màn chơi lúc bàn cờ còn đầy.\n" +
                 "3. Trên nút nổi: ▦ để kiểm tra/chỉnh lưới (khung xanh phải trùng bàn cờ, chấm đỏ nằm giữa từng ô) → Lưu.\n" +
-                "4. Bấm ▶ để tự chơi, ■ để dừng.\n\n" +
+                "4. Bấm ▶ để tự chơi, ❚❚ để dừng.\n\n" +
                 "Bot tự chụp màn hình, nhận dạng hình, tìm chuỗi nước đi phá hết bàn (ưu tiên nước giữ được nhiều đường nối nhất, " +
                 "tự đoán kiểu dồn ô của từng màn), rồi tự bấm."
         ))
