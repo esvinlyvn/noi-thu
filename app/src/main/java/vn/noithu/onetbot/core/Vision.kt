@@ -92,7 +92,7 @@ object Vision {
         val cols = max(2, (bw / pitchX).roundToInt())
         val rows = max(2, (bh / pitchY).roundToInt())
         // chặn kết quả vô lý (đang ở màn hình khác không phải bàn cờ)
-        if (rows > MAX_DIM || cols > MAX_DIM || bw / cols < 16 || bh / rows < 16) return null
+        if (rows > MAX_DIM || cols > MAX_DIM || rows < 3 || cols < 3 || bw / cols < 16 || bh / rows < 16) return null
         return Grid(l.toFloat(), t.toFloat(), (rgt + 1).toFloat(), (btm + 1).toFloat(), rows, cols)
     }
 

@@ -117,7 +117,7 @@ class BotService : AccessibilityService() {
 
     @SuppressLint("ClickableViewAccessibility", "SetTextI18n")
     fun showPanel() {
-        if (panel != null) return
+        if (panel != null) { clampPanel(); return }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(0xCC202020.toInt()) }
@@ -132,6 +132,7 @@ class BotService : AccessibilityService() {
         playBtn = smallButton("▶") { if (running.get()) stopBot("Đã dừng") else startBot() }
         val gridBtn = smallButton("▦") { openEditor() }
         val hideBtn = smallButton("✕") { stopBot("Đã dừng"); hidePanel() }
+        compactViews = listOf(handle, gridBtn, hideBtn)
         row.addView(handle); row.addView(playBtn); row.addView(gridBtn); row.addView(hideBtn)
         status = TextView(this).apply {
             textSize = 11f; setTextColor(Color.WHITE)
@@ -158,6 +159,36 @@ class BotService : AccessibilityService() {
         }
         wm.addView(root, lp)
         panel = root; panelParams = lp
+    }
+
+    private var compactViews: List<View> = emptyList()
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        main.postDelayed({ clampPanel() }, 300)
+    }
+
+    /** Giữ nút nổi luôn nằm trong màn hình (sau khi xoay ngang/dọc). */
+    private fun clampPanel() {
+        val p = panel ?: return
+        val lp = panelParams ?: return
+        val b = wm.currentWindowMetrics.bounds
+        val pw = if (p.width > 0) p.width else dp(180)
+        val ph = if (p.height > 0) p.height else dp(60)
+        val nx = lp.x.coerceIn(0, maxOf(0, b.width() - pw))
+        val ny = lp.y.coerceIn(0, maxOf(0, b.height() - ph))
+        if (nx != lp.x || ny != lp.y) {
+            lp.x = nx; lp.y = ny
+            runCatching { wm.updateViewLayout(p, lp) }
+        }
+    }
+
+    /** Khi đang chạy chỉ để lại nút ■ nhỏ (để không đè lên bàn cờ / không lọt vào ảnh chụp). */
+    private fun setCompact(on: Boolean) {
+        main.post {
+            for (v in compactViews) v.visibility = if (on) View.GONE else View.VISIBLE
+            status?.visibility = if (on) View.GONE else View.VISIBLE
+        }
     }
 
     /** Tắt hẳn nút nổi. Mở lại app Onet Bot để hiện lại. */
@@ -342,6 +373,7 @@ class BotService : AccessibilityService() {
             latch.await(3, TimeUnit.SECONDS)
             if (out != null) return out
             Logger.w("takeScreenshot thất bại lần ${attempt + 1}: ${errName(code)}")
+            if (code == -1) return null   // treo không trả lời: giả lập thường bị vậy → dùng MediaProjection
             if (code == ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS || code == ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR || code == -2) {
                 if (attempt >= 1) return null
             }
@@ -373,7 +405,7 @@ class BotService : AccessibilityService() {
         val pr = panelRect()
         val overlaps = g != null && pr != null &&
             Rect.intersects(pr, Rect(g.left.toInt(), g.top.toInt(), g.right.toInt(), g.bottom.toInt()))
-        if (overlaps) { main.post { panel?.alpha = 0f }; Thread.sleep(60) }
+        if (overlaps) { main.post { panel?.alpha = 0f }; Thread.sleep(120) }
         val f = capture()
         if (overlaps) main.post { panel?.alpha = 1f }
         return f
@@ -384,12 +416,15 @@ class BotService : AccessibilityService() {
     private fun startBot() {
         if (!running.compareAndSet(false, true)) return
         playBtn?.text = "■"
+        setCompact(true)
         worker = Thread({ loop() }, "onet-bot").also { it.start() }
     }
 
     fun stopBot(msg: String) {
         running.set(false)
         main.post { playBtn?.text = "▶" }
+        setCompact(false)
+        main.postDelayed({ clampPanel() }, 200)
         setStatus(msg)
     }
 
@@ -412,14 +447,13 @@ class BotService : AccessibilityService() {
         try {
             while (running.get()) {
                 val probe = capture() ?: run { setStatus("Không chụp được màn hình"); Thread.sleep(800); null } ?: continue
-                val grid = prefs.grid(probe.w, probe.h) ?: Vision.detectGrid(probe.px, probe.w, probe.h)?.also {
-                    prefs.saveGrid(probe.w, probe.h, it)
-                }
+                // dùng lưới đã lưu; chưa có thì tự dò mỗi lần (không tự lưu để tránh lưu nhầm lưới sai)
+                val grid = prefs.grid(probe.w, probe.h) ?: Vision.detectGrid(probe.px, probe.w, probe.h)
                 if (grid == null) {
                     Logger.saveFrame("khong_thay_ban", probe.px, probe.w, probe.h)
                     setStatus("Không thấy bàn cờ – bấm ▦ để chỉnh lưới"); Thread.sleep(1000); continue
                 }
-                if (!movedPanel) { main.post { movePanelOffBoard(grid, probe.w, probe.h) }; movedPanel = true; Thread.sleep(120) }
+                if (!movedPanel) { Thread.sleep(150); main.post { movePanelOffBoard(grid, probe.w, probe.h) }; movedPanel = true; Thread.sleep(250); continue }
                 val frame = if (panelRect()?.let { Rect.intersects(it, Rect(grid.left.toInt(), grid.top.toInt(), grid.right.toInt(), grid.bottom.toInt())) } == true)
                     captureClean(grid) ?: continue else probe
 
@@ -434,7 +468,8 @@ class BotService : AccessibilityService() {
                     setStatus("Bàn trống – chờ màn mới… (${moves} cặp đã ăn)")
                     resetLevel(); Thread.sleep(900); continue
                 }
-                if (read.brightTiles < n * 0.6) {
+                // hộp thoại làm tối cả màn → gần như không còn ô nào có mặt gạch sáng
+                if (read.brightTiles < n * 0.25) {
                     setStatus("Có hộp thoại/màn tối – tạm chờ"); Thread.sleep(900); continue
                 }
 

@@ -44,7 +44,7 @@ class GridEditView(
         setWillNotDraw(false)
         setBackgroundColor(0x22000000)
         val bar = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply { cornerRadius = 10 * density; setColor(0xDD202020.toInt()) }
             setPadding(6, 6, 6, 6)
             gravity = Gravity.CENTER_VERTICAL
@@ -59,14 +59,24 @@ class GridEditView(
         }
         label.setTextColor(Color.WHITE); label.textSize = 13f
         label.setPadding((6 * density).toInt(), 0, (6 * density).toInt(), 0)
-        bar.addView(b("Hàng−") { grid = grid.copy(rows = max(2, grid.rows - 1)) })
-        bar.addView(b("Hàng+") { grid = grid.copy(rows = minOf(vn.noithu.onetbot.core.Vision.MAX_DIM, grid.rows + 1)) })
-        bar.addView(b("Cột−") { grid = grid.copy(cols = max(2, grid.cols - 1)) })
-        bar.addView(b("Cột+") { grid = grid.copy(cols = minOf(vn.noithu.onetbot.core.Vision.MAX_DIM, grid.cols + 1)) })
-        bar.addView(label)
-        bar.addView(b("Tự dò") { onAuto(this) })
-        bar.addView(b("Lưu") { onSave(grid) })
-        bar.addView(b("Huỷ") { onCancel() })
+        val row1 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        val row2 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, 6, 0, 0) }
+        bar.addView(row1); bar.addView(row2)
+        row1.addView(b("Hàng−") { grid = grid.copy(rows = max(3, grid.rows - 1)) })
+        row1.addView(b("Hàng+") { grid = grid.copy(rows = minOf(vn.noithu.onetbot.core.Vision.MAX_DIM, grid.rows + 1)) })
+        row1.addView(b("Cột−") { grid = grid.copy(cols = max(3, grid.cols - 1)) })
+        row1.addView(b("Cột+") { grid = grid.copy(cols = minOf(vn.noithu.onetbot.core.Vision.MAX_DIM, grid.cols + 1)) })
+        row1.addView(label)
+        row2.addView(b("Tự dò") { onAuto(this) })
+        row2.addView(b("Lưu") { onSave(grid) })
+        row2.addView(b("Huỷ") { onCancel() })
+        // nút chuyển thanh công cụ lên/xuống để không che bàn cờ
+        row2.addView(b("⇅") {
+            val lp = bar.layoutParams as LayoutParams
+            lp.gravity = if (lp.gravity and Gravity.BOTTOM == Gravity.BOTTOM) Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            else Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            bar.layoutParams = lp
+        })
         addView(bar, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             bottomMargin = (4 * density).toInt()
         })

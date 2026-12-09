@@ -36,6 +36,7 @@ object Logger {
         if (chosen == 0) return
         val candidates = listOfNotNull(
             File("/mnt/shared/Pictures/OnetBot"),
+            File("/sdcard/Download/OnetBot"),
             ctx.getExternalFilesDir(null)?.let { File(it, "OnetBot") },
             File(ctx.filesDir, "OnetBot"),
         )

@@ -31,6 +31,9 @@ class ProjectionService : Service() {
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
     private var thread: HandlerThread? = null
+    private val lock = Any()
+    private var latest: android.media.Image? = null
+    private var latestAt = 0L
     private var curW = 0
     private var curH = 0
 
@@ -82,8 +85,16 @@ class ProjectionService : Service() {
     private fun setup(h: Handler) {
         val (w, hh) = realSize()
         curW = w; curH = hh
+        synchronized(lock) { latest?.close(); latest = null }
         reader?.close()
-        val r = ImageReader.newInstance(w, hh, PixelFormat.RGBA_8888, 2)
+        val r = ImageReader.newInstance(w, hh, PixelFormat.RGBA_8888, 3)
+        // giữ lại khung hình mới nhất (màn hình đứng yên thì không có khung mới)
+        r.setOnImageAvailableListener({ rd ->
+            try {
+                val img = rd.acquireLatestImage() ?: return@setOnImageAvailableListener
+                synchronized(lock) { latest?.close(); latest = img; latestAt = android.os.SystemClock.uptimeMillis() }
+            } catch (t: Throwable) { Logger.e("ImageReader lỗi", t) }
+        }, h)
         reader = r
         val dpi = resources.displayMetrics.densityDpi
         if (display == null) {
@@ -99,36 +110,47 @@ class ProjectionService : Service() {
     /** Lấy khung hình mới nhất (xử lý cả khi xoay màn hình). */
     @Synchronized
     fun grab(): BotService.Frame? {
+        val asked = android.os.SystemClock.uptimeMillis()
         val (w, hh) = realSize()
         if (w != curW || hh != curH) {
             thread?.let { setup(Handler(it.looper)) }
             Thread.sleep(250)
         }
-        val r = reader ?: return null
-        var img = r.acquireLatestImage()
-        var tries = 0
-        while (img == null && tries < 10) { Thread.sleep(50); img = r.acquireLatestImage(); tries++ }
-        if (img == null) return null
-        img.use { im ->
-            val plane = im.planes[0]
-            val buf = plane.buffer
-            val ps = plane.pixelStride
-            val rs = plane.rowStride
-            val iw = im.width; val ih = im.height
-            val px = IntArray(iw * ih)
-            for (y in 0 until ih) {
-                var o = y * rs
-                val base = y * iw
-                for (x in 0 until iw) {
-                    val rr = buf.get(o).toInt() and 0xff
-                    val gg = buf.get(o + 1).toInt() and 0xff
-                    val bb = buf.get(o + 2).toInt() and 0xff
-                    px[base + x] = (0xff shl 24) or (rr shl 16) or (gg shl 8) or bb
-                    o += ps
-                }
+        // Ưu tiên khung hình sinh ra SAU lúc gọi (tránh ảnh cũ trước cú bấm). Màn hình đứng yên thì
+        // không có khung mới → sau 700 ms dùng khung gần nhất (lúc đó nó chính là màn hình hiện tại).
+        val deadline = System.currentTimeMillis() + 2000
+        val freshUntil = System.currentTimeMillis() + 700
+        while (true) {
+            synchronized(lock) {
+                val im = latest
+                if (im != null && im.width == curW && im.height == curH &&
+                    (latestAt > asked || System.currentTimeMillis() > freshUntil)) return toFrame(im)
             }
-            return BotService.Frame(px, iw, ih)
+            if (System.currentTimeMillis() > deadline) return null
+            Thread.sleep(50)
         }
+    }
+
+    private fun toFrame(im: android.media.Image): BotService.Frame {
+        val plane = im.planes[0]
+        val buf = plane.buffer
+        val ps = plane.pixelStride
+        val rs = plane.rowStride
+        val iw = im.width; val ih = im.height
+        val px = IntArray(iw * ih)
+        val row = ByteArray(rs)
+        for (y in 0 until ih) {
+            buf.position(y * rs)
+            buf.get(row, 0, minOf(rs, buf.remaining()))
+            var o = 0
+            val base = y * iw
+            for (x in 0 until iw) {
+                px[base + x] = (0xff shl 24) or ((row[o].toInt() and 0xff) shl 16) or
+                    ((row[o + 1].toInt() and 0xff) shl 8) or (row[o + 2].toInt() and 0xff)
+                o += ps
+            }
+        }
+        return BotService.Frame(px, iw, ih)
     }
 
     private fun startAsForeground() {
@@ -143,6 +165,7 @@ class ProjectionService : Service() {
     }
 
     private fun release() {
+        synchronized(lock) { latest?.close(); latest = null }
         runCatching { display?.release() }; display = null
         runCatching { reader?.close() }; reader = null
         runCatching { thread?.quitSafely() }; thread = null
