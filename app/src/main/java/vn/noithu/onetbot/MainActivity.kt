@@ -1,6 +1,11 @@
 package vn.noithu.onetbot
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
@@ -15,6 +20,10 @@ import android.widget.TextView
 import android.widget.Toast
 
 class MainActivity : Activity() {
+    companion object {
+        const val EXTRA_REQ_PROJECTION = "req_projection"
+        private const val REQ_PROJECTION = 77
+    }
 
     private lateinit var prefs: Prefs
     private lateinit var state: TextView
@@ -24,6 +33,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
+        Logger.init(this)
         val d = resources.displayMetrics.density
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -46,6 +56,14 @@ class MainActivity : Activity() {
         ))
         root.addView(button("Bật dịch vụ Trợ năng") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        })
+        root.addView(button("Cấp quyền chụp màn hình dự phòng (nếu báo không chụp được)") { requestProjection() })
+        root.addView(button("Cấp quyền ghi log vào bộ nhớ chung") {
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+            } catch (e: Exception) {
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
         })
         root.addView(button("Mở game Onet Plus") {
             val i = packageManager.getLaunchIntentForPackage("com.onet.plus")
@@ -73,6 +91,34 @@ class MainActivity : Activity() {
             prefs.clearGrids(); Toast.makeText(this, "Đã xoá", Toast.LENGTH_SHORT).show()
         })
         setContentView(ScrollView(this).apply { addView(root) })
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+        if (intent?.getBooleanExtra(EXTRA_REQ_PROJECTION, false) == true) requestProjection()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_REQ_PROJECTION, false)) requestProjection()
+    }
+
+    private fun requestProjection() {
+        val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        Logger.i("Xin quyền MediaProjection")
+        @Suppress("DEPRECATION")
+        startActivityForResult(mpm.createScreenCaptureIntent(), REQ_PROJECTION)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_PROJECTION) return
+        Logger.i("Kết quả xin quyền chụp: ${if (resultCode == RESULT_OK) "ĐỒNG Ý" else "từ chối"}")
+        if (resultCode == RESULT_OK && data != null) {
+            ProjectionService.start(this, resultCode, data)
+            Toast.makeText(this, "Đã bật chụp màn hình – quay lại game và bấm ▶", Toast.LENGTH_LONG).show()
+            moveTaskToBack(true)
+        }
     }
 
     private fun save() {
@@ -89,7 +135,10 @@ class MainActivity : Activity() {
     @SuppressLint("SetTextI18n")
     override fun onResume() {
         super.onResume()
-        state.text = if (BotService.instance != null) "✅ Dịch vụ đang bật – nút nổi đã hiện trên màn hình."
-        else "⚠️ Dịch vụ chưa bật."
+        Logger.init(this)
+        state.text = (if (BotService.instance != null) "✅ Dịch vụ đang bật – nút nổi đã hiện trên màn hình."
+        else "⚠️ Dịch vụ chưa bật.") +
+            (if (ProjectionService.instance != null) "\n✅ Chụp màn hình dự phòng: đang bật" else "") +
+            "\n📄 Log & ảnh debug: ${Logger.dir}"
     }
 }

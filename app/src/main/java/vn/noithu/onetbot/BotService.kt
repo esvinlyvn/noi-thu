@@ -61,6 +61,8 @@ class BotService : AccessibilityService() {
         instance = this
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         prefs = Prefs(this)
+        Logger.init(this)
+        Logger.i("Dịch vụ trợ năng đã kết nối")
         showPanel()
     }
 
@@ -171,7 +173,7 @@ class BotService : AccessibilityService() {
     }
 
     fun setStatus(s: String) {
-        Log.i(TAG, s)
+        Logger.i("[trạng thái] " + s.replace("\n", " | "))
         main.post { status?.text = s }
     }
 
@@ -210,9 +212,13 @@ class BotService : AccessibilityService() {
         Thread {
             val f = capture()
             main.post {
-                if (f == null) { setStatus("Không chụp được màn hình"); return@post }
-                val g = prefs.grid(f.w, f.h) ?: Vision.detectGrid(f.px, f.w, f.h)
-                    ?: Grid(f.w * 0.1f, f.h * 0.1f, f.w * 0.9f, f.h * 0.9f, 8, 14)
+                if (f == null) { setStatus("Không chụp được màn hình – xem log.txt"); return@post }
+                val saved = prefs.grid(f.w, f.h)
+                val auto = Vision.detectGrid(f.px, f.w, f.h)
+                Logger.i("Chỉnh lưới: ảnh ${f.w}x${f.h}, lưới đã lưu=$saved, tự dò=$auto")
+                val g = saved ?: auto ?: Grid(f.w * 0.1f, f.h * 0.1f, f.w * 0.9f, f.h * 0.9f, 8, 14)
+                val rd = runCatching { Vision.readBoard(f.px, f.w, f.h, g, prefs.matchThreshold, prefs.maxGroup) }.getOrNull()
+                Logger.saveFrame("chinh_luoi", f.px, f.w, f.h, g, rd?.cells)
                 showEditor(f, g)
             }
         }.start()
@@ -220,7 +226,7 @@ class BotService : AccessibilityService() {
 
     private fun showEditor(f: Frame, g: Grid) {
         val v = GridEditView(this, g,
-            onSave = { ng -> prefs.saveGrid(f.w, f.h, ng); removeEditor(); setStatus("Đã lưu lưới ${ng.rows}×${ng.cols}") },
+            onSave = { ng -> prefs.saveGrid(f.w, f.h, ng); Logger.i("Lưu lưới $ng cho ${f.w}x${f.h}"); removeEditor(); setStatus("Đã lưu lưới ${ng.rows}×${ng.cols}") },
             onCancel = { removeEditor() },
             onAuto = { view ->
                 val d = Vision.detectGrid(f.px, f.w, f.h)
@@ -242,14 +248,62 @@ class BotService : AccessibilityService() {
 
     // ================================================================ chụp & bấm
 
-    /** Chụp màn hình (đợi đủ khoảng cách tối thiểu giữa 2 lần chụp của hệ thống). */
+    @Volatile private var a11yCaptureBroken = false
+    private var projectionAsked = 0L
+
+    /**
+     * Chụp màn hình: ưu tiên MediaProjection nếu đã cấp; nếu không dùng takeScreenshot của Trợ năng.
+     * Trợ năng lỗi liên tục → tự mở hộp thoại xin quyền chụp màn hình (MediaProjection).
+     */
     fun capture(): Frame? {
+        ProjectionService.instance?.let { ps ->
+            try {
+                val f = ps.grab()
+                if (f != null) return f
+                Logger.w("MediaProjection chưa có khung hình")
+            } catch (t: Throwable) { Logger.e("MediaProjection grab lỗi", t) }
+        }
+        if (!a11yCaptureBroken) {
+            val f = captureA11y()
+            if (f != null) return f
+            a11yCaptureBroken = true
+            Logger.w("takeScreenshot của Trợ năng không dùng được → chuyển sang MediaProjection")
+        }
+        requestProjection()
+        return null
+    }
+
+    private fun requestProjection() {
+        val now = SystemClock.uptimeMillis()
+        if (now - projectionAsked < 15000) return
+        projectionAsked = now
+        setStatus("Cần cấp quyền chụp màn hình – bấm \"Bắt đầu ngay\" trong hộp thoại")
+        try {
+            startActivity(android.content.Intent(this, MainActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(MainActivity.EXTRA_REQ_PROJECTION, true))
+        } catch (t: Throwable) { Logger.e("Không mở được hộp thoại xin quyền", t) }
+    }
+
+    private fun errName(c: Int) = when (c) {
+        ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR -> "INTERNAL_ERROR"
+        ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS -> "NO_ACCESSIBILITY_ACCESS"
+        ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT -> "INTERVAL_TIME_SHORT"
+        ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY -> "INVALID_DISPLAY"
+        ERROR_TAKE_SCREENSHOT_INVALID_WINDOW -> "INVALID_WINDOW"
+        ERROR_TAKE_SCREENSHOT_SECURE_WINDOW -> "SECURE_WINDOW"
+        -1 -> "hết thời gian chờ"
+        -2 -> "chuyển ảnh HardwareBuffer thất bại"
+        else -> "code $c"
+    }
+
+    private fun captureA11y(): Frame? {
         for (attempt in 0 until 4) {
             val wait = 340 - (SystemClock.uptimeMillis() - lastShotAt)
             if (wait > 0) Thread.sleep(wait)
             lastShotAt = SystemClock.uptimeMillis()
             var out: Frame? = null
-            var code = 0
+            var code = -1
             val latch = CountDownLatch(1)
             try {
                 takeScreenshot(Display.DEFAULT_DISPLAY, cbExec, object : TakeScreenshotCallback {
@@ -264,19 +318,25 @@ class BotService : AccessibilityService() {
                                 bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
                                 out = Frame(px, bmp.width, bmp.height)
                                 bmp.recycle()
+                            } else {
+                                code = -2
+                                Logger.w("wrapHardwareBuffer=${hw != null}, copy=null, buffer ${hb.width}x${hb.height} fmt=${hb.format}")
                             }
-                        } catch (t: Throwable) { Log.e(TAG, "screenshot", t) }
+                        } catch (t: Throwable) { code = -2; Logger.e("xử lý ảnh chụp lỗi", t) }
                         latch.countDown()
                     }
                     override fun onFailure(errorCode: Int) { code = errorCode; latch.countDown() }
                 })
             } catch (t: Throwable) {
-                Log.e(TAG, "takeScreenshot", t); return null
+                Logger.e("takeScreenshot ném lỗi", t); return null
             }
             latch.await(3, TimeUnit.SECONDS)
             if (out != null) return out
-            Log.w(TAG, "screenshot fail code=$code")
-            Thread.sleep(200)
+            Logger.w("takeScreenshot thất bại lần ${attempt + 1}: ${errName(code)}")
+            if (code == ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS || code == ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR || code == -2) {
+                if (attempt >= 1) return null
+            }
+            Thread.sleep(250)
         }
         return null
     }
@@ -333,6 +393,8 @@ class BotService : AccessibilityService() {
         var idle = 0
         var movedPanel = false
         var moves = 0
+        var scans = 0
+        Logger.i("Bắt đầu chơi")
 
         fun resetLevel() {
             gravityScore.clear(); gravity = Gravity.NONE; banned.clear(); lastCells = null; lastMove = null
@@ -345,6 +407,7 @@ class BotService : AccessibilityService() {
                     prefs.saveGrid(probe.w, probe.h, it)
                 }
                 if (grid == null) {
+                    Logger.saveFrame("khong_thay_ban", probe.px, probe.w, probe.h)
                     setStatus("Không thấy bàn cờ – bấm ▦ để chỉnh lưới"); Thread.sleep(1000); continue
                 }
                 if (!movedPanel) { main.post { movePanelOffBoard(grid, probe.w, probe.h) }; movedPanel = true; Thread.sleep(120) }
@@ -354,6 +417,9 @@ class BotService : AccessibilityService() {
                 val read = Vision.readBoard(frame.px, frame.w, frame.h, grid, prefs.matchThreshold, prefs.maxGroup)
                 val cells = read.cells
                 val n = read.tiles
+                scans++
+                if (scans == 1 || scans % 20 == 0) Logger.saveFrame("quet_gan_nhat", frame.px, frame.w, frame.h, grid, cells)
+                Logger.i("Quét #$scans: ảnh ${frame.w}x${frame.h} lưới ${grid.rows}x${grid.cols} ô=$n sáng=${read.brightTiles} lẻ=${read.oddGroups}")
                 if (n == 0) {
                     idle++
                     setStatus("Bàn trống – chờ màn mới… (${moves} cặp đã ăn)")
@@ -386,7 +452,9 @@ class BotService : AccessibilityService() {
                 }
 
                 val plan = solver.plan(cells, gravity, prefs.budgetMs.toLong(), banned)
+                Logger.i("Kế hoạch: trọng lực=$gravity trọn=${plan.complete} dài=${plan.moves.size} còn=${plan.remainingTiles} cấm=${banned.size}")
                 if (plan.moves.isEmpty()) {
+                    Logger.saveFrame("het_nuoc", frame.px, frame.w, frame.h, grid, cells)
                     setStatus("Hết nước nối ($n ô) – chờ game đảo bàn…")
                     lastCells = null; lastMove = null
                     banned.clear()
@@ -409,9 +477,10 @@ class BotService : AccessibilityService() {
                 for (k in 0 until minOf(batch, plan.moves.size)) {
                     if (!running.get()) break
                     val m = plan.moves[k]
-                    tap(grid.centerX(m.a), grid.centerY(m.a))
+                    val t1 = tap(grid.centerX(m.a), grid.centerY(m.a))
                     Thread.sleep(prefs.tapGapMs.toLong())
-                    tap(grid.centerX(m.b), grid.centerY(m.b))
+                    val t2 = tap(grid.centerX(m.b), grid.centerY(m.b))
+                    Logger.i("Bấm (${m.a / grid.cols},${m.a % grid.cols}) – (${m.b / grid.cols},${m.b % grid.cols}) loại ${state[m.a]} gesture=$t1/$t2")
                     moves++
                     lastCells = state; lastMove = m
                     state = solver.apply(state, m, gravity)
@@ -420,7 +489,7 @@ class BotService : AccessibilityService() {
                 if (batch > 1) { lastCells = null; lastMove = null } // nhiều nước/lần chụp: bỏ qua bước học
             }
         } catch (t: Throwable) {
-            Log.e(TAG, "loop", t)
+            Logger.e("Lỗi vòng chơi", t)
             stopBot("Lỗi: ${t.message}")
         }
     }
